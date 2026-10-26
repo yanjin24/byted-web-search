@@ -94,7 +94,7 @@ metadata: { "openclaw": { "primaryEnv": "WEB_SEARCH_API_KEY" } }
 适用：单一明确的事实问题。
 
 ```
-byted-web-search "具体搜索词" [--time-range OneWeek]
+byted-web-search "具体搜索词" [--edition custom --time-range OneWeek]
 ```
 
 ### 策略 B — 交叉验证搜索
@@ -111,7 +111,7 @@ byted-web-search "具体搜索词" [--time-range OneWeek]
 
 ```
 第1次：默认参数搜索
-第2次（如结果不足）：扩大时间范围 / 换用英文关键词 / 开启 --query-rewrite
+第2次（如结果不足）：换用英文关键词，或使用 --edition custom 搭配时间范围、--query-rewrite
 ```
 
 ---
@@ -124,7 +124,7 @@ byted-web-search "具体搜索词" [--time-range OneWeek]
 | **参数调整**：「搜英文的」「只看最近一周」「换个关键词」 | 保持原话题，调整对应搜索参数重新执行 |
 | **话题切换**：提出全新问题 | 按三条原则重新判断是否需要搜索 |
 | **总结归纳**：「总结一下」「帮我整理」 | 基于已有搜索结果直接整合，不再重复搜索 |
-| **来源筛选**：「只要权威来源」「要官方的」 | 从已有结果中筛选权威来源（gov/edu/官方站），不足时追加 `--auth-level 1` 搜索 |
+| **来源筛选**：「只要权威来源」「要官方的」 | 从已有结果中筛选权威来源（gov/edu/官方站），不足时追加 `--edition custom --auth-level 1` 搜索 |
 ---
 
 ## 6. 行为固化：建立长期搜索习惯
@@ -163,33 +163,34 @@ byted-web-search "具体搜索词" [--time-range OneWeek]
 在 skill 根目录执行（cwd 为 `{baseDir}`，或使用脚本绝对路径）：
 
 ```bash
-cd {baseDir} && python3 scripts/web_search.py "搜索词" [--count 10] [--type image]
+cd {baseDir} && python3 scripts/web_search.py "搜索词" [--count 10]
 ```
 
 | 参数 | 类型 | 必填 | 默认值 | 说明 |
 |------|------|------|--------|------|
 | `<搜索词>` | string | ✅ | - | 位置参数，搜索关键词（建议 1~100 字符） |
-| `--type` / `-t` | string | | `web` | `web` 网页搜索 / `image` 图片搜索 |
-| `--time-range` | string | | 不限 | `OneDay` / `OneWeek` / `OneMonth` / `OneYear` / `YYYY-MM-DD..YYYY-MM-DD` |
-| `--count` / `-c` | int | | `10` | 返回条数（web ≤ 50，image ≤ 5） |
-| `--auth-level` | int | | `0` | `0` 全部 / `1` 仅权威来源 |
-| `--query-rewrite` | flag | | off | 开启查询改写优化（无需传值） |
+| `--type` / `-t` | string | | `web` | `web` 网页搜索 / `image` 图片搜索（仅 custom） |
+| `--edition` / `-e` | string | | `global` | `global` 全球站点多语种 / `custom` 国内企业版；API Key 默认 global，其他凭证默认 custom |
+| `--time-range` | string | | 不限 | 仅 custom：`OneDay` / `OneWeek` / `OneMonth` / `OneYear` / `YYYY-MM-DD..YYYY-MM-DD` |
+| `--count` / `-c` | int | | `10` | 返回条数（global ≤ 20；custom 中 web ≤ 50、image ≤ 5） |
+| `--auth-level` | int | | `0` | 仅 custom：`0` 全部 / `1` 仅权威来源 |
+| `--query-rewrite` | flag | | off | 仅 custom：开启查询改写优化（无需传值） |
 | `--api-key` | string | | 读环境变量 | 手动传入 API Key（优先于 `WEB_SEARCH_API_KEY`） |
 
 > `--time-range` 支持四个快捷枚举值，也支持自定义日期区间 `YYYY-MM-DD..YYYY-MM-DD`（开始日期不能晚于结束日期）。
 
-**用户自然语言 → 参数映射**：「搜非常权威的」「只要权威来源」→ `--auth-level 1`；「要最新」→ `--time-range OneDay`；「最近一周」→ `--time-range OneWeek`；「去年到今年」→ `--time-range 2025-01-01..2026-04-09`；口语化长问、结果不稳定 → `--query-rewrite`。
+**用户自然语言 → 参数映射**：「搜非常权威的」「只要权威来源」→ `--edition custom --auth-level 1`；「要最新」→ `--edition custom --time-range OneDay`；「最近一周」→ `--edition custom --time-range OneWeek`；「去年到今年」→ `--edition custom --time-range 2025-01-01..2026-04-09`；口语化长问、结果不稳定 → `--edition custom --query-rewrite`。
 
 **QPS/限流**：建议单 Key 并发控制在 5 以内，超限会返回 429，降频后重试即可。
 
 ### 结果不佳时
 
-- 不准：换简称/全称/别名，或加 `--query-rewrite`
-- 要最新：`--time-range OneDay`；要权威：`--auth-level 1`
-- 特定时段：`--time-range 2025-06-01..2025-12-31`（精确到日的自定义区间）
-- 结果太少或没有：去掉语气词、修饰词，只保留核心实体词后重试；或 `--count` 调大
-- 口语长问召回不好：加 `--query-rewrite` 让服务先改写为搜索式 query
-- 想找图片/logo/海报：改用 `--type image`
+- 不准：换简称/全称/别名，或加 `--edition custom --query-rewrite`
+- 要最新：`--edition custom --time-range OneDay`；要权威：`--edition custom --auth-level 1`
+- 特定时段：`--edition custom --time-range 2025-06-01..2025-12-31`（精确到日的自定义区间）
+- 结果太少或没有：去掉语气词、修饰词，只保留核心实体词后重试；或调大 `--count`（global 最多 20 条，更多结果需 custom）
+- 口语长问召回不好：加 `--edition custom --query-rewrite` 让服务先改写为搜索式 query
+- 想找图片/logo/海报：改用 `--edition custom --type image`
 - 连续尝试 2~3 次仍不理想：直接说明证据不足或结果不稳定，不要编造结论
 
 ---

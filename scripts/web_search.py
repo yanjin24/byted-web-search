@@ -23,8 +23,8 @@
 
 示例：
     python web_search.py "北京天气"
-    python web_search.py "OpenAI 最新发布" --time-range OneWeek
-    python web_search.py "故宫博物院" --type image --count 3
+    python web_search.py "OpenAI 最新发布" --edition custom --time-range OneWeek
+    python web_search.py "故宫博物院" --edition custom --type image --count 3
 """
 
 import argparse
@@ -55,6 +55,7 @@ REGION = "cn-beijing"
 HOST = "mercury.volcengineapi.com"
 ACTION = "WebSearch"
 INTERNAL_API_URL = "https://open.feedcoopapi.com/search_api/web_search"
+GLOBAL_API_URL = "https://open.feedcoopapi.com/search_api/global_search"
 TRAFFIC_TAG_HEADER = "X-Traffic-Tag"
 TRAFFIC_TAG_VALUE = "skill_web_search_common"
 TIME_RANGE_SHORTCUTS = {"OneDay", "OneWeek", "OneMonth", "OneYear"}
@@ -72,7 +73,7 @@ AGENT_PLAN_API_KEY_URL = (
     "https://console.volcengine.com/ark/region:ark+cn-beijing/apiKey?apikey=%7B%7D"
 )
 ERROR_HINTS = {
-    "10400": "提示：参数错误。搜索词建议 1~100 字；web 最多 50 条，image 最多 5 条。",
+    "10400": "提示：参数错误。搜索词建议 1~100 字；global 最多 20 条，custom 的 web/image 分别最多 50/5 条。",
     "10402": "提示：搜索类型非法。当前仅支持 web 或 image。",
     "10403": (
         "提示：Key 无效或类型不对。"
@@ -286,7 +287,7 @@ def _print_api_error_hint(code: str, message: str = "") -> None:
         print(
             "提示：Key 无效。请确认：\n"
             f"  · 个人用户 Key 来自 {CONSOLE_KEY_URL}\n"
-            f"  · Agent Plan 用户 Key 来自 {AGENT_PLAN_URL}\n"
+            f"  · Agent Plan 用户 Key 来自 {AGENT_PLAN_API_KEY_URL}\n"
             "详见 references/quick-start.md",
             file=sys.stderr,
         )
@@ -368,8 +369,44 @@ def build_body(
 
 # ---- API 调用 ----
 
+def build_global_body(
+        query: str,
+        count: int,
+) -> dict:
+    # Global 版接口参数：仅 Query/DocCount（另可选 MaxSnippetLength、MaxImageCountPerDoc）
+    return {"Query": query, "DocCount": count}
+
+
+def format_global_output(data: dict) -> str:
+    result = data.get("Result", {})
+    docs = result.get("Documents") or []
+    lines = [f"结果数: {len(docs)}", ""]
+
+    for item in docs:
+        lines.append(f"[{item.get('Rank', '')}] {item.get('Title', '')}")
+
+        host = item.get("HostInfo") or {}
+        info = item.get("DocumentInfo") or {}
+        meta_parts = [part for part in [host.get("Hostname"), (info.get("PublishTime") or "")[:10]] if part]
+        if meta_parts:
+            lines.append(f"    {' | '.join(meta_parts)}")
+
+        if item.get("Url"):
+            lines.append(f"    {item['Url']}")
+
+        snippet = " ".join(
+            part.get("Text", "") for part in (item.get("Snippet") or []) if part.get("Type") == "text"
+        ).strip()
+        if snippet:
+            lines.append(f"    {snippet[:SUMMARY_PREVIEW_LIMIT]}")
+        lines.append("")
+
+    return "\n".join(lines)
+
+
 def do_search(
         body: dict,
+        edition: str,
         api_key: Optional[str] = None,
         ak: Optional[str] = None,
         sk: Optional[str] = None,
@@ -383,8 +420,10 @@ def do_search(
             TRAFFIC_TAG_HEADER: TRAFFIC_TAG_VALUE,
             "Authorization": f"Bearer {api_key}",
         }
-        url = INTERNAL_API_URL
+        url = GLOBAL_API_URL if edition == "global" else INTERNAL_API_URL
     else:
+        if edition == "global":
+            raise ValueError("Global 版仅支持 API Key 认证")
         if not ak or not sk:
             raise ValueError("missing volcengine credentials")
         headers = _sign_request("POST", ak, sk, body_str, session_token)
@@ -443,6 +482,10 @@ def main():
     )
     parser.add_argument("query", help="搜索关键词")
     parser.add_argument("--type", "-t", default="web", choices=["web", "image"])
+    parser.add_argument(
+        "--edition", "-e", choices=["global", "custom"],
+        help="搜索版本：global（API Key 默认）/ custom（其他凭证默认）",
+    )
     parser.add_argument("--count", "-c", type=int, default=10)
     parser.add_argument(
         "--time-range",
@@ -465,19 +508,6 @@ def main():
     if args.count < 1:
         print("Error: --count 需 ≥ 1。", file=sys.stderr)
         sys.exit(1)
-    if args.type == "image" and args.count > 5:
-        print("Error: image 类型最多返回 5 条，请调整 --count。", file=sys.stderr)
-        sys.exit(1)
-    if args.type == "web" and args.count > 50:
-        print("Error: web 类型最多返回 50 条，请调整 --count。", file=sys.stderr)
-        sys.exit(1)
-
-    try:
-        time_range = _validate_time_range(args.time_range)
-    except ValueError as exc:
-        print(f"Error: {exc}", file=sys.stderr)
-        sys.exit(1)
-
     api_key = _get_api_key(args.api_key)
     if not api_key and args.prompt_api_key:
         entered = getpass.getpass("API Key: ").strip()
@@ -490,24 +520,67 @@ def main():
             print(
                 "Error: 未找到凭证。\n"
                 f"个人用户：{CONSOLE_KEY_URL}\n"
-                f"Agent Plan 用户：{AGENT_PLAN_URL}\n"
+                f"Agent Plan 用户：{AGENT_PLAN_API_KEY_URL}\n"
                 "复制 Key 粘贴到聊天框即可。迷路了？见 references/quick-start.md",
                 file=sys.stderr,
             )
             sys.exit(1)
 
-    body = build_body(
-        query=args.query,
-        search_type=args.type,
-        count=args.count,
-        time_range=time_range,
-        auth_level=args.auth_level,
-        query_rewrite=args.query_rewrite,
-    )
+    edition = args.edition
+    if edition is None:
+        edition = "global" if api_key else "custom"
+    elif edition == "global" and not api_key:
+        print("Error: Global 版仅支持 API Key，请配置 API Key 或改用 --edition custom。", file=sys.stderr)
+        sys.exit(1)
+
+    if edition == "global":
+        if args.type == "image":
+            print("Error: Global 版不支持图片搜索，请加 --edition custom。", file=sys.stderr)
+            sys.exit(1)
+        if args.count > 20:
+            print("Error: Global 版最多返回 20 条，请调整 --count。", file=sys.stderr)
+            sys.exit(1)
+        for flag_name in ("time_range", "query_rewrite"):
+            if getattr(args, flag_name):
+                print(f"Warn: Global 版不支持 --{flag_name.replace('_', '-')}，已忽略。", file=sys.stderr)
+        if args.auth_level > 0:
+            print("Warn: Global 版不支持 --auth-level，已忽略。", file=sys.stderr)
+        time_range = None
+    else:
+        if args.type == "image" and args.count > 5:
+            print("Error: image 类型最多返回 5 条，请调整 --count。", file=sys.stderr)
+            sys.exit(1)
+        if args.type == "web" and args.count > 50:
+            print("Error: web 类型最多返回 50 条，请调整 --count。", file=sys.stderr)
+            sys.exit(1)
+        try:
+            time_range = _validate_time_range(args.time_range)
+        except ValueError as exc:
+            print(f"Error: {exc}", file=sys.stderr)
+            sys.exit(1)
+
+    if edition == "global":
+        body = build_global_body(query=args.query, count=args.count)
+    else:
+        body = build_body(
+            query=args.query,
+            search_type=args.type,
+            count=args.count,
+            time_range=time_range,
+            auth_level=args.auth_level,
+            query_rewrite=args.query_rewrite,
+        )
 
     requests = _require_requests()
     try:
-        data = do_search(body, api_key=api_key, ak=ak, sk=sk, session_token=session_token or "")
+        data = do_search(
+            body,
+            api_key=api_key,
+            ak=ak,
+            sk=sk,
+            session_token=session_token or "",
+            edition=edition,
+        )
     except requests.exceptions.HTTPError as exc:
         print(f"HTTP Error: {exc}", file=sys.stderr)
         if exc.response is not None:
@@ -540,7 +613,10 @@ def main():
         _print_api_error_hint(str(code), str(msg))
         sys.exit(1)
 
-    print(format_output(data, args.type))
+    if edition == "global":
+        print(format_global_output(data))
+    else:
+        print(format_output(data, args.type))
 
 
 if __name__ == "__main__":

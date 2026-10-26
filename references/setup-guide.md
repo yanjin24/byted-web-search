@@ -42,6 +42,8 @@
 
 **AK/SK**（可选）：`VOLCENGINE_ACCESS_KEY` + `VOLCENGINE_SECRET_KEY`。
 
+API Key 默认使用 global；AK/SK、VeFaaS 默认使用 custom。
+
 ## 常见问题
 
 | 问题 | 解答 |
