@@ -41,6 +41,14 @@ from pathlib import Path
 from typing import Optional
 from urllib.parse import quote
 
+# 兼容 cp936(GBK) 等非 UTF-8 locale，避免特殊字符输出失败。
+for _stream in (sys.stdout, sys.stderr):
+    try:
+        if not _stream.encoding.lower().replace("-", "").startswith("utf8"):
+            _stream.reconfigure(encoding="utf-8", errors="replace")
+    except (AttributeError, ValueError):
+        pass
+
 SERVICE = "volc_torchlight_api"
 VERSION = "2025-01-01"
 REGION = "cn-beijing"
