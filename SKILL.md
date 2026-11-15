@@ -49,7 +49,7 @@ cd {baseDir} && python3 scripts/web_search.py "搜索词" [--count 10]
 
 | 参数 | 类型 | 必填 | 默认值 | 说明 |
 |------|------|------|--------|------|
-| `<搜索词>` | string | ✅ | - | 位置参数，搜索关键词（建议 1~100 字符） |
+| `<搜索词>` | string | ✅ | - | 位置参数，搜索关键词 |
 | `--type` / `-t` | string | | `web` | `web` 网页搜索 / `image` 图片搜索（仅 custom） |
 | `--edition` / `-e` | string | | `global` | `global` 全球站点多语种 / `custom` 国内企业版；API Key 默认 global，其他凭证默认 custom |
 | `--time-range` | string | | 不限 | 仅 custom：`OneDay` / `OneWeek` / `OneMonth` / `OneYear` / `YYYY-MM-DD..YYYY-MM-DD` |

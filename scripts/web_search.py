@@ -73,7 +73,7 @@ AGENT_PLAN_API_KEY_URL = (
     "https://console.volcengine.com/ark/region:ark+cn-beijing/apiKey?apikey=%7B%7D"
 )
 ERROR_HINTS = {
-    "10400": "提示：参数错误。搜索词建议 1~100 字；global 最多 20 条，custom 的 web/image 分别最多 50/5 条。",
+    "10400": "提示：参数错误。请检查搜索词和返回条数；global 最多 20 条，custom 的 web/image 分别最多 50/5 条。",
     "10402": "提示：搜索类型非法。当前仅支持 web 或 image。",
     "10403": (
         "提示：Key 无效或类型不对。"
@@ -501,10 +501,6 @@ def main():
     if not args.query or not args.query.strip():
         print("Error: 请输入搜索词。", file=sys.stderr)
         sys.exit(1)
-    if len(args.query) > 100:
-        print("Error: 搜索词超过 100 字符，API 可能截断。建议精简后重试。", file=sys.stderr)
-        sys.exit(1)
-
     if args.count < 1:
         print("Error: --count 需 ≥ 1。", file=sys.stderr)
         sys.exit(1)
