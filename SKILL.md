@@ -2,7 +2,7 @@
 name: byted-web-search
 version: 1.3.8
 author: volcengine-search-team
-description: 火山引擎豆包搜索 API（原联网搜索/融合信息搜索）。用于联网搜索网页或图片、核实事实、获取最新信息和来源。
+description: 火山引擎豆包搜索 API（原联网搜索/融合信息搜索）。用于网页搜索、文搜图、以图搜图、核实事实和获取最新信息及来源。
 homepage: https://www.volcengine.com/docs/87772/2272953
 metadata: { "openclaw": { "primaryEnv": "WEB_SEARCH_API_KEY" } }
 ---
@@ -44,16 +44,22 @@ metadata: { "openclaw": { "primaryEnv": "WEB_SEARCH_API_KEY" } }
 在 skill 根目录执行（cwd 为 `{baseDir}`，或使用脚本绝对路径）：
 
 ```bash
-cd {baseDir} && python3 scripts/web_search.py "搜索词" [--count 10]
+cd {baseDir}
+python3 scripts/web_search.py "搜索词" [--count 10]
+python3 scripts/web_search.py "故宫角楼" --type image
+python3 scripts/web_search.py --type visual --image-url "https://example.com/photo.jpg"
+python3 scripts/web_search.py --type visual --image-file "./photo.jpg"
 ```
 
 | 参数 | 类型 | 必填 | 默认值 | 说明 |
 |------|------|------|--------|------|
-| `<搜索词>` | string | ✅ | - | 位置参数，搜索关键词 |
-| `--type` / `-t` | string | | `web` | `web` 网页搜索 / `image` 图片搜索（仅 custom） |
+| `<搜索词>` | string | 条件 | - | 网页搜索和文搜图必填；图搜图可选，用于辅助检索 |
+| `--type` / `-t` | string | | `web` | `web` 网页搜索 / `image` 文搜图 / `visual` 图搜图（仅 global） |
+| `--image-url` | string | 二选一 | - | 仅 visual：HTTP(S) 图片地址 |
+| `--image-file` | path | 二选一 | - | 仅 visual：本地图片路径，脚本将图片编码为 Base64 后上传至豆包搜索 |
 | `--edition` / `-e` | string | | `global` | `global` 全球站点多语种 / `custom` 国内企业版；API Key 默认 global，其他凭证默认 custom |
 | `--time-range` | string | | 不限 | 仅 custom：`OneDay` / `OneWeek` / `OneMonth` / `OneYear` / `YYYY-MM-DD..YYYY-MM-DD` |
-| `--count` / `-c` | int | | `10` | 返回条数（global ≤ 20；custom 中 web ≤ 50、image ≤ 5） |
+| `--count` / `-c` | int | | 文搜图 `5`，其他 `10` | 返回条数（global ≤ 20；custom 中 web ≤ 50、image ≤ 5） |
 | `--auth-level` | int | | `0` | 仅 custom：`0` 全部 / `1` 仅权威来源 |
 | `--query-rewrite` | flag | | off | 仅 custom：开启查询改写优化（无需传值） |
 | `--api-key` | string | | 读环境变量 | 手动传入 API Key（优先于 `WEB_SEARCH_API_KEY`） |
@@ -65,9 +71,9 @@ cd {baseDir} && python3 scripts/web_search.py "搜索词" [--count 10]
 ### 结果不佳时
 
 - 结果不准：换用简称、全称或别名，或加 `--edition custom --query-rewrite`
-- 结果太少或没有：去掉语气词和修饰词，只保留核心实体词，或调大 `--count`（global 最多 20 条，更多结果需 custom）
+- 结果太少或没有：精简搜索词或调大 `--count`；网页搜索超过 20 条需用 custom
 - 需要最新、权威或特定时段的结果：使用 `--edition custom` 搭配 `--time-range`、`--auth-level`
-- 想找图片、logo、海报：改用 `--edition custom --type image`
+- 按关键词找图片：用 `--type image`；根据参考图找相似图片：用 `--type visual`，可附加关键词
 - 连续尝试 2~3 次仍不理想：说明证据不足或结果不稳定，不要编造结论
 
 ## 3. 故障
@@ -80,11 +86,11 @@ cd {baseDir} && python3 scripts/web_search.py "搜索词" [--count 10]
 | `429` / `FlowLimitExceeded` / `100018` | 请求过快 | 降频，并发 ≤ 5 |
 | `700429` | 免费链路限流 | 降频重试 |
 | `10400` | 参数错误 | 检查 Query、Count、TimeRange |
-| `10402` | 搜索类型非法 | `--type` 仅 `web`/`image` |
+| `10402` | 搜索类型非法 | `web`、`image` 两版均支持，`visual` 仅 global |
 | `10406` | 免费额度耗尽 | 次月 1 日重置；或 [充值](https://console.volcengine.com/finance/fund/recharge) |
 | `10407` | 无可用免费策略 | 检查 [开通状态](https://console.volcengine.com/search-infinity/web-search) |
 | `10408` / `FunctionUnavailable` | 欠费 | [充值](https://console.volcengine.com/finance/fund/recharge)，24h 内恢复 |
-| `10409` | 套餐不支持该类型 | 换 web/image |
+| `10409` | 套餐不支持该类型 | 选择套餐支持的搜索类型 |
 | `10412` | 套餐额度不足 | [充值](https://console.volcengine.com/finance/fund/recharge) |
 | `10500` | 服务内部错误 | 等 2–3 秒重试 |
 | `100013` | 子账号无权限 | 授权 `TorchlightApiFullAccess` |

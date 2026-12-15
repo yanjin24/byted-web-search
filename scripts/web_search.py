@@ -24,10 +24,13 @@
 示例：
     python web_search.py "北京天气"
     python web_search.py "OpenAI 最新发布" --edition custom --time-range OneWeek
-    python web_search.py "故宫博物院" --edition custom --type image --count 3
+    python web_search.py "故宫博物院" --type image --count 3
+    python web_search.py --type visual --image-url https://example.com/photo.jpg
+    python web_search.py --type visual --image-file ./photo.jpg
 """
 
 import argparse
+import base64
 import datetime
 import getpass
 import hashlib
@@ -39,7 +42,7 @@ import shlex
 import sys
 from pathlib import Path
 from typing import Optional
-from urllib.parse import quote
+from urllib.parse import quote, urlsplit
 
 # 兼容 cp936(GBK) 等非 UTF-8 locale，避免特殊字符输出失败。
 for _stream in (sys.stdout, sys.stderr):
@@ -74,7 +77,7 @@ AGENT_PLAN_API_KEY_URL = (
 )
 ERROR_HINTS = {
     "10400": "提示：参数错误。请检查搜索词和返回条数；global 最多 20 条，custom 的 web/image 分别最多 50/5 条。",
-    "10402": "提示：搜索类型非法。当前仅支持 web 或 image。",
+    "10402": "提示：搜索类型非法。支持 web、image，visual 仅限 global。",
     "10403": (
         "提示：Key 无效或类型不对。"
         f"个人用户：{CONSOLE_KEY_URL}  |  "
@@ -87,7 +90,7 @@ ERROR_HINTS = {
     ),
     "10407": "提示：当前无可用免费策略。请检查 https://console.volcengine.com/search-infinity/web-search 开通状态。",
     "10408": f"提示：账户欠费，功能不可用。充值后 24 小时内恢复：{RECHARGE_URL}",
-    "10409": "提示：当前套餐不支持该搜索类型。请换 web/image 或联系管理员。",
+    "10409": "提示：当前套餐不支持该搜索类型。请更换搜索类型或联系管理员。",
     "10412": f"提示：搜索套餐额度不足。请充值：{RECHARGE_URL} 或联系企业管理员。",
     "10500": "提示：服务内部错误。请等待 2~3 秒后重试。",
     "700429": "提示：免费链路限流。请降频后重试（单 Key 并发建议 ≤ 5）。",
@@ -369,15 +372,35 @@ def build_body(
 
 # ---- API 调用 ----
 
+def build_image_query(image_url: Optional[str], image_file: Optional[Path]) -> dict:
+    if image_url:
+        url = urlsplit(image_url)
+        if url.scheme not in ("http", "https") or not url.hostname:
+            raise ValueError("--image-url 需为有效的 HTTP 或 HTTPS 图片地址。")
+        return {"Url": image_url}
+    if not image_file or not image_file.is_file():
+        raise ValueError("--image-file 需指定存在的本地图片文件。")
+    content = image_file.read_bytes()
+    if not content:
+        raise ValueError("--image-file 不能是空文件。")
+    return {"ImageBase64": base64.b64encode(content).decode("ascii")}
+
+
 def build_global_body(
         query: str,
         count: int,
+        search_type: str = "web",
+        image_query: Optional[dict] = None,
 ) -> dict:
-    # Global 版接口参数：仅 Query/DocCount（另可选 MaxSnippetLength、MaxImageCountPerDoc）
-    return {"Query": query, "DocCount": count}
+    body = {"SearchType": search_type, "DocCount": count}
+    if query.strip():
+        body["Query"] = query
+    if image_query:
+        body["ImageQuery"] = image_query
+    return body
 
 
-def format_global_output(data: dict) -> str:
+def format_global_output(data: dict, search_type: str = "web") -> str:
     result = data.get("Result", {})
     docs = result.get("Documents") or []
     lines = [f"结果数: {len(docs)}", ""]
@@ -394,9 +417,15 @@ def format_global_output(data: dict) -> str:
         if item.get("Url"):
             lines.append(f"    {item['Url']}")
 
-        snippet = " ".join(
-            part.get("Text", "") for part in (item.get("Snippet") or []) if part.get("Type") == "text"
-        ).strip()
+        parts = item.get("Snippet") or []
+        if search_type in ("image", "visual"):
+            for part in parts:
+                image = part.get("Image") or {}
+                if part.get("Type") == "image" and image.get("ImageUrl"):
+                    size = f"{image.get('Width', '?')}x{image.get('Height', '?')}"
+                    lines.append(f"    图片 ({size}): {image['ImageUrl']}")
+
+        snippet = " ".join(part.get("Text") or "" for part in parts if part.get("Type") == "text").strip()
         if snippet:
             lines.append(f"    {snippet[:SUMMARY_PREVIEW_LIMIT]}")
         lines.append("")
@@ -480,13 +509,17 @@ def main():
         description="火山引擎豆包搜索 API（原联网搜索）\nhttps://www.volcengine.com/docs/87772/2272953\n"
         "凭证：Claw 中直接在聊天框发 Key 即可；或 WEB_SEARCH_API_KEY / --api-key"
     )
-    parser.add_argument("query", help="搜索关键词")
-    parser.add_argument("--type", "-t", default="web", choices=["web", "image"])
+    parser.add_argument("query", nargs="?", default="", help="搜索关键词（图搜图时可选）")
+    parser.add_argument("--type", "-t", default="web", choices=["web", "image", "visual"],
+                        help="web 网页搜索 / image 文搜图 / visual 图搜图（仅 global）")
+    source = parser.add_mutually_exclusive_group()
+    source.add_argument("--image-url", help="图搜图：HTTP(S) 图片地址")
+    source.add_argument("--image-file", type=Path, help="图搜图：本地图片路径，图片将上传至豆包搜索")
     parser.add_argument(
         "--edition", "-e", choices=["global", "custom"],
         help="搜索版本：global（API Key 默认）/ custom（其他凭证默认）",
     )
-    parser.add_argument("--count", "-c", type=int, default=10)
+    parser.add_argument("--count", "-c", type=int, help="返回条数（文搜图默认 5，其他默认 10）")
     parser.add_argument(
         "--time-range",
         help="OneDay/OneWeek/OneMonth/OneYear/YYYY-MM-DD..YYYY-MM-DD",
@@ -498,9 +531,15 @@ def main():
 
     args = parser.parse_args()
 
-    if not args.query or not args.query.strip():
-        print("Error: 请输入搜索词。", file=sys.stderr)
-        sys.exit(1)
+    if args.type == "visual":
+        if not args.image_url and not args.image_file:
+            parser.error("图搜图需指定 --image-url 或 --image-file。")
+    elif args.image_url is not None or args.image_file is not None:
+        parser.error("--image-url 和 --image-file 仅适用于 --type visual。")
+    elif not args.query.strip():
+        parser.error("请输入搜索词。")
+    if args.count is None:
+        args.count = 5 if args.type == "image" else 10
     if args.count < 1:
         print("Error: --count 需 ≥ 1。", file=sys.stderr)
         sys.exit(1)
@@ -530,9 +569,6 @@ def main():
         sys.exit(1)
 
     if edition == "global":
-        if args.type == "image":
-            print("Error: Global 版不支持图片搜索，请加 --edition custom。", file=sys.stderr)
-            sys.exit(1)
         if args.count > 20:
             print("Error: Global 版最多返回 20 条，请调整 --count。", file=sys.stderr)
             sys.exit(1)
@@ -541,8 +577,16 @@ def main():
                 print(f"Warn: Global 版不支持 --{flag_name.replace('_', '-')}，已忽略。", file=sys.stderr)
         if args.auth_level > 0:
             print("Warn: Global 版不支持 --auth-level，已忽略。", file=sys.stderr)
-        time_range = None
+        image_query = None
+        if args.type == "visual":
+            try:
+                image_query = build_image_query(args.image_url, args.image_file)
+            except (OSError, ValueError) as exc:
+                parser.error(str(exc))
+        body = build_global_body(args.query, args.count, args.type, image_query)
     else:
+        if args.type == "visual":
+            parser.error("图搜图仅支持 Global 版，请使用 API Key 和 --edition global。")
         if args.type == "image" and args.count > 5:
             print("Error: image 类型最多返回 5 条，请调整 --count。", file=sys.stderr)
             sys.exit(1)
@@ -555,9 +599,6 @@ def main():
             print(f"Error: {exc}", file=sys.stderr)
             sys.exit(1)
 
-    if edition == "global":
-        body = build_global_body(query=args.query, count=args.count)
-    else:
         body = build_body(
             query=args.query,
             search_type=args.type,
@@ -610,7 +651,7 @@ def main():
         sys.exit(1)
 
     if edition == "global":
-        print(format_global_output(data))
+        print(format_global_output(data, args.type))
     else:
         print(format_output(data, args.type))
 
